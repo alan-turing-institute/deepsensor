@@ -1,3 +1,4 @@
+import math
 import numpy as np
 import os
 import json
@@ -82,11 +83,13 @@ class DataProcessor:
             elif not self.x1_map is None and self.x2_map is None:
                 raise ValueError("Must provide both x1_map and x2_map, or neither.")
             elif not self.x1_map is None and not self.x2_map is None:
-                x1_map, x2_map = self._validate_coord_mappings(x1_map, x2_map)
+                self.x1_map, self.x2_map = self._validate_coord_mappings(x1_map, x2_map)
 
             if "coords" not in self.config:
                 # Add coordinate normalisation info to config
-                self.set_coord_params(time_name, x1_name, x1_map, x2_name, x2_map)
+                self.set_coord_params(
+                    time_name, x1_name, self.x1_map, x2_name, self.x2_map
+                )
 
         self.raw_spatial_coord_names = [
             self.config["coords"][coord]["name"] for coord in ["x1", "x2"]
@@ -108,26 +111,44 @@ class DataProcessor:
     def _validate_coord_mappings(self, x1_map, x2_map):
         """Ensure the maps are valid and of appropriate types."""
         try:
+            if (
+                isinstance(x1_map, (str, bytes))
+                or isinstance(x2_map, (str, bytes))
+                or len(x1_map) != 2
+                or len(x2_map) != 2
+            ):
+                raise TypeError
             x1_map = (float(x1_map[0]), float(x1_map[1]))
             x2_map = (float(x2_map[0]), float(x2_map[1]))
-        except:
+        except (TypeError, ValueError, IndexError):
             raise TypeError(
                 "Provided coordinate mappings can't be cast to 2D Tuple[float]"
             )
 
+        x1_range = x1_map[1] - x1_map[0]
+        x2_range = x2_map[1] - x2_map[0]
+
+        if not all(
+            math.isfinite(val) for val in (*x1_map, *x2_map, x1_range, x2_range)
+        ):
+            raise ValueError(
+                "Coordinate mappings must contain finite numbers with finite "
+                f"ranges, not x1_map={x1_map} and x2_map={x2_map}"
+            )
+
         # Check that map is not two of the same number
-        if np.diff(x1_map) == 0:
+        if x1_range == 0:
             raise ValueError(
                 f"x1_map must be a 2-tuple of different numbers, not {x1_map}"
             )
-        if np.diff(x2_map) == 0:
+        if x2_range == 0:
             raise ValueError(
                 f"x2_map must be a 2-tuple of different numbers, not {x2_map}"
             )
-        if np.diff(x1_map) != np.diff(x2_map):
+        if not math.isclose(x1_range, x2_range, rel_tol=1e-5, abs_tol=0.0):
             warnings.warn(
-                f"x1_map={x1_map} and x2_map={x2_map} have different ranges ({float(np.diff(x1_map))} "
-                f"and {float(np.diff(x2_map))}, respectively). "
+                f"x1_map={x1_map} and x2_map={x2_map} have different ranges ({x1_range} "
+                f"and {x2_range}, respectively). "
                 "This can lead to stretching/squashing of data, which may "
                 "impact model performance.",
                 UserWarning,
